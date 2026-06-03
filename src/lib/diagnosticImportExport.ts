@@ -70,8 +70,9 @@ export function generateDiagnosticBlock(payload: DiagnosticExportPayload): strin
 }
 
 export function parseDiagnosticBlock(input: string): ImportResult {
-  const startIndex = input.indexOf(diagnosticStartMarker)
-  const endIndex = input.indexOf(diagnosticEndMarker)
+  const normalizedInput = normalizeDiagnosticImportText(input)
+  const startIndex = normalizedInput.indexOf(diagnosticStartMarker)
+  const endIndex = normalizedInput.indexOf(diagnosticEndMarker)
 
   if (startIndex === -1 || endIndex === -1 || endIndex <= startIndex) {
     return {
@@ -80,7 +81,7 @@ export function parseDiagnosticBlock(input: string): ImportResult {
     }
   }
 
-  const json = input.slice(startIndex + diagnosticStartMarker.length, endIndex).trim()
+  const json = normalizedInput.slice(startIndex + diagnosticStartMarker.length, endIndex).trim()
   if (!json) {
     return { ok: false, error: 'Format invalide : le bloc BC14 ne contient pas de données.' }
   }
@@ -89,8 +90,18 @@ export function parseDiagnosticBlock(input: string): ImportResult {
     const payload = JSON.parse(json) as unknown
     return validatePayload(payload)
   } catch {
-    return { ok: false, error: 'Format invalide : le JSON du diagnostic est mal formé.' }
+    return {
+      ok: false,
+      error: 'Le bloc contient encore un problème de format. Vérifie que le texte commence par ---BC14-DIAGNOSTIC-v1--- et se termine par ---FIN-BC14-DIAGNOSTIC---.',
+    }
   }
+}
+
+function normalizeDiagnosticImportText(input: string): string {
+  return input
+    .replace(/[“”]/g, '"')
+    .replace(/&quot;/g, '"')
+    .replace(/&#34;/g, '"')
 }
 
 function validatePayload(payload: unknown): ImportResult {

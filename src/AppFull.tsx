@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
 import './App.css'
+import { ClientCockpitView } from './components/ClientCockpitView'
 import { ConsultantCockpit } from './components/ConsultantCockpit'
 import { DiagnosticClientView } from './components/DiagnosticClientView'
 
-type AppView = 'consultant' | 'client-diagnostic'
+type AppView = 'consultant' | 'client-diagnostic' | 'client-cockpit'
 
 function getViewFromPath(): AppView {
-  return window.location.pathname === '/diagnostic-bc14' ? 'client-diagnostic' : 'consultant'
+  if (window.location.pathname === '/diagnostic-bc14') return 'client-diagnostic'
+  if (window.location.pathname === '/client-bc14') return 'client-cockpit'
+  return 'consultant'
 }
 
 function AppFull() {
@@ -19,16 +22,24 @@ function AppFull() {
   }, [])
 
   const navigate = (nextView: AppView) => {
-    const path = nextView === 'client-diagnostic' ? '/diagnostic-bc14' : '/cockpit'
-    window.history.pushState(null, '', path)
+    const paths: Record<AppView, string> = {
+      consultant: '/cockpit',
+      'client-diagnostic': '/diagnostic-bc14',
+      'client-cockpit': '/client-bc14',
+    }
+    window.history.pushState(null, '', paths[nextView])
     setView(nextView)
   }
 
   if (view === 'client-diagnostic') {
-    return <DiagnosticClientView />
+    return <DiagnosticClientView onOpenClientCockpit={() => navigate('client-cockpit')} />
   }
 
-  return <ConsultantCockpit onOpenClientDiagnostic={() => navigate('client-diagnostic')} />
+  if (view === 'client-cockpit') {
+    return <ClientCockpitView onOpenDiagnostic={() => navigate('client-diagnostic')} />
+  }
+
+  return <ConsultantCockpit />
 }
 
 export default AppFull

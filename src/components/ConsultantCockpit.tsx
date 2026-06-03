@@ -16,6 +16,8 @@ import {
   type DimensionScores,
 } from '../lib/diagnosticScoring'
 import { parseDiagnosticBlock, type DiagnosticExportPayload } from '../lib/diagnosticImportExport'
+import { createClientCockpitBlock } from '../lib/clientCockpitSync'
+import { createBackupFilename, createClientBackup, downloadJsonBackup } from '../lib/clientBackupExport'
 
 type ClientStatus = 'prospect' | 'autonome' | 'premium' | 'termine'
 type DeliverableStatus = 'todo' | 'doing' | 'validated'
@@ -37,6 +39,7 @@ type SamAnalysis = {
   observedContradictions: string
   realPriorityBlock: string
   strategicDecision: string
+  meetingDecision: string
   nextActionBeforeMeeting: string
   internalNotes: string
 }
@@ -67,11 +70,31 @@ type Deliverable = {
   note: string
 }
 
+type RecommendedAgent = {
+  id: string
+  name: string
+  url: string
+  description: string
+  enabled: boolean
+}
+
+type SamPreparation = {
+  sharedDecisions: string
+  nextActions: string
+  ideas: string
+  contentIdeas: string
+  editorialCalendar: string
+  weeklyRoutine: string
+  exportContext: string
+  recommendedAgents: RecommendedAgent[]
+}
+
 type ClientRecord = {
   id: string
   profile: ClientProfile
   diagnostics: ClientDiagnostic[]
   deliverables: Deliverable[]
+  workspace: SamPreparation
 }
 
 type Workbook = {
@@ -82,8 +105,27 @@ type Workbook = {
 
 type WorkbookView = 'clients' | 'dossier'
 
-type Props = {
-  onOpenClientDiagnostic: () => void
+type WorkbookExport = {
+  version: 'bc14-client-backup-v1'
+  exportedAt: string
+  type: 'sam-cockpit'
+  data: {
+    storageKey: typeof storageKey
+    workbook: Workbook
+    clientCount: number
+    activeClientId: string
+    activeDiagnosticId: string
+  }
+}
+
+type ClientExport = {
+  version: 'bc14-client-backup-v1'
+  exportedAt: string
+  type: 'sam-client-dossier'
+  data: {
+    storageKey: typeof storageKey
+    client: ClientRecord
+  }
 }
 
 const storageKey = 'bc14-client-workbook-v1'
@@ -94,6 +136,7 @@ const emptySamAnalysis: SamAnalysis = {
   observedContradictions: '',
   realPriorityBlock: '',
   strategicDecision: '',
+  meetingDecision: '',
   nextActionBeforeMeeting: '',
   internalNotes: '',
 }
@@ -102,6 +145,17 @@ const emptyWorkbook: Workbook = {
   clients: [],
   activeClientId: '',
   activeDiagnosticId: '',
+}
+
+const emptySamPreparation: SamPreparation = {
+  sharedDecisions: '',
+  nextActions: '',
+  ideas: '',
+  contentIdeas: '',
+  editorialCalendar: '',
+  weeklyRoutine: '',
+  exportContext: '',
+  recommendedAgents: [],
 }
 
 const statusLabels: Record<ClientStatus, string> = {
@@ -125,14 +179,62 @@ const deliverableTemplates = [
   'Page de capture / vente',
   'Plan de contenu',
   'Séquence email',
-  'Projet Bras Droit IA',
+  'Contexte exportable',
   'Autre',
 ]
 
-export function ConsultantCockpit({ onOpenClientDiagnostic }: Props) {
+const agentTemplates: RecommendedAgent[] = [
+  {
+    id: 'clarte-strategique',
+    name: 'Clarté Stratégique',
+    url: '',
+    description: 'Clarifier le positionnement, la cible et le message central.',
+    enabled: false,
+  },
+  {
+    id: 'ingenieur-offre',
+    name: 'Ingénieur d’Offre',
+    url: '',
+    description: 'Construire l’offre principale et rendre les livrables plus lisibles.',
+    enabled: false,
+  },
+  {
+    id: 'agent-tunnel-bc14',
+    name: 'Agent Tunnel BC14',
+    url: '',
+    description: 'Construire le parcours entre découverte, intérêt et passage à l’action.',
+    enabled: false,
+  },
+  {
+    id: 'agent-contenu-bc14',
+    name: 'Agent Contenu BC14',
+    url: '',
+    description: 'Transformer les idées en contenus utiles et reliés à l’offre.',
+    enabled: false,
+  },
+  {
+    id: 'projet-bras-droit-ia',
+    name: 'Projet Bras Droit IA',
+    url: '',
+    description: 'Centraliser le contexte business, les règles, les prompts et les décisions.',
+    enabled: false,
+  },
+  {
+    id: 'agent-personnalise',
+    name: 'Autre agent personnalisé',
+    url: '',
+    description: '',
+    enabled: false,
+  },
+]
+
+export function ConsultantCockpit() {
   const [workbook, setWorkbook] = useState<Workbook>(() => loadWorkbook())
   const [view, setView] = useState<WorkbookView>(() => (workbook.activeClientId ? 'dossier' : 'clients'))
   const [importText, setImportText] = useState('')
+  const [workbookImportText, setWorkbookImportText] = useState('')
+  const [clientNotionBlock, setClientNotionBlock] = useState('')
+  const [clientAppBlock, setClientAppBlock] = useState('')
   const [message, setMessage] = useState('')
 
   const activeClient = workbook.clients.find((client) => client.id === workbook.activeClientId) ?? null
@@ -230,6 +332,26 @@ export function ConsultantCockpit({ onOpenClientDiagnostic }: Props) {
     }))
   }
 
+  const updateSamPreparation = (field: keyof SamPreparation, value: string) => {
+    if (!activeClient) return
+    setWorkbook((current) => updateClient(current, activeClient.id, (client) => ({
+      ...client,
+      workspace: { ...client.workspace, [field]: value },
+    })))
+  }
+
+
+  const updateRecommendedAgent = (agentId: string, updates: Partial<RecommendedAgent>) => {
+    if (!activeClient) return
+    setWorkbook((current) => updateClient(current, activeClient.id, (client) => ({
+      ...client,
+      workspace: {
+        ...client.workspace,
+        recommendedAgents: client.workspace.recommendedAgents.map((agent) => agent.id === agentId ? { ...agent, ...updates } : agent),
+      },
+    })))
+  }
+
   const generateSynthesis = () => {
     if (!activeClient || !activeDiagnostic) {
       setMessage('Importe d’abord un diagnostic client avant de générer une synthèse.')
@@ -272,17 +394,106 @@ export function ConsultantCockpit({ onOpenClientDiagnostic }: Props) {
     })))
   }
 
+  const exportWorkbook = () => {
+    const exportedAt = new Date().toISOString()
+    downloadJsonBackup(createBackupFilename('sauvegarde-sam-bc14', 'classeur', exportedAt), createWorkbookExport(workbook, exportedAt))
+    setMessage('Sauvegarde Sam exportée en JSON.')
+  }
+
+  const exportActiveClient = () => {
+    if (!activeClient) {
+      setMessage('Ouvre d’abord un dossier client à exporter.')
+      return
+    }
+
+    const exportedAt = new Date().toISOString()
+    downloadJsonBackup(createBackupFilename('dossier-sam-bc14', activeClient.profile.name, exportedAt), createClientExport(activeClient, exportedAt))
+    setMessage('Dossier client exporté en JSON.')
+  }
+
+  const importWorkbook = (mode: 'replace' | 'merge') => {
+    const result = parseWorkbookImport(workbookImportText)
+    if (!result.ok) {
+      setMessage(result.error)
+      return
+    }
+
+    setWorkbook((current) => mode === 'replace' ? result.workbook : mergeWorkbooks(current, result.workbook))
+    setWorkbookImportText('')
+    setView('clients')
+    setMessage(mode === 'replace' ? 'Classeur importé et remplacé.' : 'Classeur importé et fusionné.')
+  }
+
+  const importWorkbookFile = async (file: File | null) => {
+    if (!file) return
+
+    try {
+      setWorkbookImportText(await file.text())
+      setMessage('Fichier chargé. Choisis Remplacer ou Fusionner pour l’importer.')
+    } catch {
+      setMessage('Impossible de lire ce fichier JSON.')
+    }
+  }
+
+  const generateClientAppBlock = () => {
+    if (!activeClient || !activeDiagnostic) {
+      setMessage('Ouvre d’abord un dossier client pour générer un bloc cockpit client.')
+      return
+    }
+
+    setClientAppBlock(buildClientAppBlock(activeClient, activeDiagnostic))
+    setMessage('Bloc Cockpit Client BC14 généré. Tu peux le copier et l’envoyer au client.')
+  }
+
+  const copyClientAppBlock = async () => {
+    if (!clientAppBlock) {
+      setMessage('Génère d’abord un bloc Cockpit Client BC14.')
+      return
+    }
+
+    try {
+      await navigator.clipboard.writeText(clientAppBlock)
+      setMessage('Bloc Cockpit Client BC14 copié.')
+    } catch {
+      setMessage('Copie automatique indisponible : sélectionne le bloc et copie-le manuellement.')
+    }
+  }
+
+  const generateClientNotionBlock = () => {
+    if (!activeClient || !activeDiagnostic) {
+      setMessage('Ouvre d’abord un dossier client pour générer un bloc Notion.')
+      return
+    }
+
+    setClientNotionBlock(buildNotionClientBlock(activeClient, activeDiagnostic))
+    setMessage('Bloc Notion client généré. Tu peux le copier dans la page Notion du client.')
+  }
+
+  const copyClientNotionBlock = async () => {
+    if (!clientNotionBlock) {
+      setMessage('Génère d’abord un bloc Notion client.')
+      return
+    }
+
+    try {
+      await navigator.clipboard.writeText(clientNotionBlock)
+      setMessage('Bloc Notion client copié.')
+    } catch {
+      setMessage('Copie automatique indisponible : sélectionne le bloc et copie-le manuellement.')
+    }
+  }
+
   return (
     <main className="app-shell">
       <header className="topbar">
         <div>
-          <p className="eyebrow">BC14 · classeur client local</p>
-          <h1>Classeur client BC14</h1>
+          <p className="eyebrow">BC14 · outil interne de pilotage premium</p>
+          <h1>Cockpit Sam</h1>
         </div>
         <nav className="topbar-actions" aria-label="Navigation cockpit">
           <button className="ghost-button" type="button" onClick={() => setView('clients')}>Clients</button>
-          <button className="ghost-button" type="button" onClick={onOpenClientDiagnostic}>Diagnostic client</button>
           <button className="ghost-button" type="button" disabled={!activeClient} onClick={() => setView('dossier')}>Dossier actif</button>
+          <button className="ghost-button" type="button" onClick={exportWorkbook}>Exporter sauvegarde Sam</button>
           <div className="save-state">Sauvegarde locale active</div>
         </nav>
       </header>
@@ -290,18 +501,32 @@ export function ConsultantCockpit({ onOpenClientDiagnostic }: Props) {
       {view === 'clients' ? (
         <ClientsView
           clientRows={clientRows}
+          exportWorkbook={exportWorkbook}
           importDiagnostic={importDiagnostic}
           importText={importText}
+          importWorkbook={importWorkbook}
+          importWorkbookFile={importWorkbookFile}
           message={message}
           openClient={openClient}
           setImportText={setImportText}
+          setWorkbookImportText={setWorkbookImportText}
+          workbookImportText={workbookImportText}
         />
       ) : activeClient && activeDiagnostic ? (
         <ClientDossierView
           activeClient={activeClient}
           activeDiagnostic={activeDiagnostic}
+          clientAppBlock={clientAppBlock}
+          clientNotionBlock={clientNotionBlock}
+          copyClientAppBlock={copyClientAppBlock}
+          copyClientNotionBlock={copyClientNotionBlock}
           copySynthesis={copySynthesis}
+          exportActiveClient={exportActiveClient}
+          generateClientAppBlock={generateClientAppBlock}
+          generateClientNotionBlock={generateClientNotionBlock}
           generateSynthesis={generateSynthesis}
+          setClientAppBlock={setClientAppBlock}
+          setClientNotionBlock={setClientNotionBlock}
           message={message}
           setActiveDiagnostic={(diagnosticId) => setWorkbook((current) => ({ ...current, activeDiagnosticId: diagnosticId }))}
           updateClientProfile={updateClientProfile}
@@ -309,6 +534,8 @@ export function ConsultantCockpit({ onOpenClientDiagnostic }: Props) {
           updateDeliverable={updateDeliverable}
           updateSamAnalysis={updateSamAnalysis}
           updateSynthesis={updateSynthesis}
+          updateSamPreparation={updateSamPreparation}
+          updateRecommendedAgent={updateRecommendedAgent}
         />
       ) : (
         <section className="panel diagnosis-panel">
@@ -334,18 +561,28 @@ type ClientRow = {
 
 function ClientsView({
   clientRows,
+  exportWorkbook,
   importDiagnostic,
   importText,
+  importWorkbook,
+  importWorkbookFile,
   message,
   openClient,
   setImportText,
+  setWorkbookImportText,
+  workbookImportText,
 }: {
   clientRows: ClientRow[]
+  exportWorkbook: () => void
   importDiagnostic: () => void
   importText: string
+  importWorkbook: (mode: 'replace' | 'merge') => void
+  importWorkbookFile: (file: File | null) => void
   message: string
   openClient: (clientId: string) => void
   setImportText: (value: string) => void
+  setWorkbookImportText: (value: string) => void
+  workbookImportText: string
 }) {
   return (
     <>
@@ -353,7 +590,7 @@ function ClientsView({
         <div>
           <p className="section-kicker">Clients</p>
           <h2>{clientRows.length} dossier{clientRows.length > 1 ? 's' : ''} client enregistré{clientRows.length > 1 ? 's' : ''}</h2>
-          <p className="muted">Un classeur local simple pour conserver diagnostics, décisions, synthèses et livrables.</p>
+          <p className="muted">Un outil interne pour piloter diagnostics, décisions, priorités, synthèses et livrables des accompagnements premium.</p>
         </div>
       </section>
 
@@ -376,6 +613,32 @@ function ClientsView({
           <button className="ghost-button" type="button" onClick={() => setImportText('')}>Vider le champ</button>
         </div>
         {message ? <p className="feedback-message">{message}</p> : null}
+      </section>
+
+      <section className="panel diagnosis-panel import-panel" aria-labelledby="workbook-import-title">
+        <div className="panel-heading">
+          <div>
+            <p className="section-kicker">Sauvegarde locale</p>
+            <h2 id="workbook-import-title">Export / import du classeur</h2>
+          </div>
+          <button className="primary-button" type="button" onClick={exportWorkbook}>Exporter le classeur</button>
+        </div>
+        <textarea
+          className="structured-output import-input"
+          onChange={(event) => setWorkbookImportText(event.target.value)}
+          placeholder="Colle ici un export JSON du classeur BC14, ou charge un fichier JSON ci-dessous."
+          rows={7}
+          value={workbookImportText}
+        />
+        <div className="actions-row">
+          <label className="file-input-label">
+            Charger un fichier JSON
+            <input accept="application/json,.json" type="file" onChange={(event) => importWorkbookFile(event.target.files?.[0] ?? null)} />
+          </label>
+          <button className="primary-button" type="button" onClick={() => importWorkbook('merge')}>Fusionner le classeur</button>
+          <button className="ghost-button" type="button" onClick={() => importWorkbook('replace')}>Remplacer le classeur</button>
+          <button className="ghost-button" type="button" onClick={() => setWorkbookImportText('')}>Vider le champ</button>
+        </div>
       </section>
 
       <section className="panel diagnosis-panel" aria-labelledby="clients-title">
@@ -410,8 +673,17 @@ function ClientsView({
 function ClientDossierView({
   activeClient,
   activeDiagnostic,
+  clientAppBlock,
+  clientNotionBlock,
+  copyClientAppBlock,
+  copyClientNotionBlock,
   copySynthesis,
+  exportActiveClient,
+  generateClientAppBlock,
+  generateClientNotionBlock,
   generateSynthesis,
+  setClientAppBlock,
+  setClientNotionBlock,
   message,
   setActiveDiagnostic,
   updateClientProfile,
@@ -419,11 +691,22 @@ function ClientDossierView({
   updateDeliverable,
   updateSamAnalysis,
   updateSynthesis,
+  updateSamPreparation,
+  updateRecommendedAgent,
 }: {
   activeClient: ClientRecord
   activeDiagnostic: ClientDiagnostic
+  clientAppBlock: string
+  clientNotionBlock: string
+  copyClientAppBlock: () => void
+  copyClientNotionBlock: () => void
   copySynthesis: (content: string) => void
+  exportActiveClient: () => void
+  generateClientAppBlock: () => void
+  generateClientNotionBlock: () => void
   generateSynthesis: () => void
+  setClientAppBlock: (value: string) => void
+  setClientNotionBlock: (value: string) => void
   message: string
   setActiveDiagnostic: (diagnosticId: string) => void
   updateClientProfile: (field: keyof ClientProfile, value: string) => void
@@ -431,20 +714,32 @@ function ClientDossierView({
   updateDeliverable: (deliverableId: string, updates: Partial<Deliverable>) => void
   updateSamAnalysis: (field: keyof SamAnalysis, value: string) => void
   updateSynthesis: (synthesisId: string, content: string) => void
+  updateSamPreparation: (field: keyof SamPreparation, value: string) => void
+  updateRecommendedAgent: (agentId: string, updates: Partial<RecommendedAgent>) => void
 }) {
   return (
     <>
       <section className="hero-panel" aria-label="Dossier client actif">
         <div>
-          <p className="section-kicker">Dossier actif</p>
+          <p className="section-kicker">Cockpit Consultant BC14</p>
           <h2>{activeClient.profile.name || 'Client sans nom'}</h2>
           <p className="muted">{activeClient.profile.activity || 'Activité non renseignée'} · {activeClient.diagnostics.length} diagnostic{activeClient.diagnostics.length > 1 ? 's' : ''}</p>
         </div>
-        <div className="global-score" aria-label={`Score global ${activeDiagnostic.scoreGlobal} sur 100`}>
-          <span>{activeDiagnostic.scoreGlobal}</span>
-          <small>/100</small>
+        <div className="dossier-hero-actions">
+          <div className="global-score" aria-label={`Score global ${activeDiagnostic.scoreGlobal} sur 100`}>
+            <span>{activeDiagnostic.scoreGlobal}</span>
+            <small>/100</small>
+          </div>
+          <button className="ghost-button" type="button" onClick={exportActiveClient}>Exporter ce dossier client</button>
         </div>
       </section>
+
+      <SamPilotageOverview activeClient={activeClient} activeDiagnostic={activeDiagnostic} updateSamPreparation={updateSamPreparation} />
+
+      <div className="consultant-band">
+        <p className="section-kicker">Éléments internes Sam</p>
+        <h2>Diagnostic, validation et préparation RDV</h2>
+      </div>
 
       <div className="cockpit-grid">
         <section className="panel client-panel" aria-labelledby="client-title">
@@ -485,21 +780,114 @@ function ClientDossierView({
           </div>
           <div className="priority-block">
             <span>Priorité stratégique</span>
-            <p>{activeDiagnostic.strategicPriority}</p>
+            <p>{getEffectiveStrategicPriority(activeDiagnostic)}</p>
           </div>
           <div className="priority-block action">
-            <span>Prochaine action suggérée</span>
-            <p>{getNextAction(activeDiagnostic.redZone)}</p>
+            <span>Prochaine action principale</span>
+            <p>{getEffectiveNextAction(activeDiagnostic, activeClient)}</p>
           </div>
         </aside>
       </div>
 
       <ScoresSection activeDiagnostic={activeDiagnostic} updateConsultantScore={updateConsultantScore} />
       <SamAnalysisSection analysis={activeDiagnostic.samAnalysis} updateSamAnalysis={updateSamAnalysis} />
+      <RecommendedAgentsSection agents={activeClient.workspace.recommendedAgents} updateAgent={updateRecommendedAgent} />
       <SynthesesSection copySynthesis={copySynthesis} generateSynthesis={generateSynthesis} message={message} syntheses={activeDiagnostic.syntheses} updateSynthesis={updateSynthesis} />
+      <ClientAppExportSection block={clientAppBlock} copyBlock={copyClientAppBlock} generateBlock={generateClientAppBlock} setBlock={setClientAppBlock} />
+      <ClientNotionExportSection block={clientNotionBlock} copyBlock={copyClientNotionBlock} generateBlock={generateClientNotionBlock} setBlock={setClientNotionBlock} />
       <DeliverablesSection deliverables={activeClient.deliverables} updateDeliverable={updateDeliverable} />
       <AnswersSection activeDiagnostic={activeDiagnostic} />
     </>
+  )
+}
+
+function SamPilotageOverview({
+  activeClient,
+  activeDiagnostic,
+  updateSamPreparation,
+}: {
+  activeClient: ClientRecord
+  activeDiagnostic: ClientDiagnostic
+  updateSamPreparation: (field: keyof SamPreparation, value: string) => void
+}) {
+  const validatedDeliverables = activeClient.deliverables.filter((deliverable) => deliverable.status === 'validated')
+  const currentAction = getEffectiveNextAction(activeDiagnostic, activeClient)
+  const decision = activeClient.workspace.sharedDecisions.trim() || activeDiagnostic.samAnalysis.strategicDecision.trim()
+  const strategicPriority = getEffectiveStrategicPriority(activeDiagnostic)
+
+  return (
+    <section className="sam-pilotage-view" aria-labelledby="sam-pilotage-title">
+      <div className="sam-view-heading">
+        <div>
+          <p className="section-kicker">Pilotage Sam</p>
+          <h2 id="sam-pilotage-title">Lecture rapide du dossier</h2>
+        </div>
+        <p className="muted compact">Vue interne pour lire rapidement le diagnostic, préparer le RDV et décider ce qui sera éventuellement envoyé au client.</p>
+      </div>
+
+      <div className="sam-score-grid">
+        <article className="sam-score-card score-card">
+          <span>Score actuel</span>
+          <strong>{activeDiagnostic.scoreGlobal}/100</strong>
+          <p>Score repère issu de la lecture consultant du diagnostic actif.</p>
+        </article>
+        {diagnosticDimensions.map((dimension) => (
+          <article className="sam-score-card mini-score-card" key={dimension.id}>
+            <span>{dimension.label}</span>
+            <strong>{activeDiagnostic.consultantScores[dimension.id]}/20</strong>
+          </article>
+        ))}
+      </div>
+
+      <div className="cockpit-grid preparation-grid">
+        <section className="panel recommendation-panel" aria-labelledby="sam-priority-title">
+          <p className="section-kicker">Priorité active</p>
+          <h2 id="sam-priority-title">Priorité du dossier</h2>
+          <div className="priority-block critical">
+            <span>Zone rouge principale</span>
+            <strong>{dimensionLabels[activeDiagnostic.redZone]}</strong>
+            <p>Le point le plus fragile du diagnostic actuel.</p>
+          </div>
+          <div className="priority-block">
+            <span>Priorité stratégique</span>
+            <p>{strategicPriority}</p>
+          </div>
+          <div className="priority-block action">
+            <span>Prochaine action à proposer</span>
+            <p>{currentAction}</p>
+          </div>
+        </section>
+
+        <section className="panel client-panel" aria-labelledby="client-progress-title">
+          <div className="panel-heading">
+            <div><p className="section-kicker">Préparation Sam</p><h2 id="client-progress-title">Décisions, idées et contenus</h2></div>
+          </div>
+          <div className="analysis-grid">
+            <label>Décisions validées<textarea value={activeClient.workspace.sharedDecisions} onChange={(event) => updateSamPreparation('sharedDecisions', event.target.value)} placeholder={decision || 'Décisions prises pendant l’accompagnement'} rows={3} /></label>
+            <label>Prochaine action envoyable<textarea value={activeClient.workspace.nextActions} onChange={(event) => updateSamPreparation('nextActions', event.target.value)} placeholder="Action simple à envoyer ou rappeler au client" rows={3} /></label>
+            <label>Idées à garder<textarea value={activeClient.workspace.ideas} onChange={(event) => updateSamPreparation('ideas', event.target.value)} placeholder="Idées, pistes, questions à ne pas perdre" rows={3} /></label>
+            <label>Contenus à préparer<textarea value={activeClient.workspace.contentIdeas} onChange={(event) => updateSamPreparation('contentIdeas', event.target.value)} placeholder="Sujets, angles, prises de parole possibles" rows={3} /></label>
+            <label>Calendrier à prévoir<textarea value={activeClient.workspace.editorialCalendar} onChange={(event) => updateSamPreparation('editorialCalendar', event.target.value)} placeholder="Repères éditoriaux simples, sans calendrier avancé" rows={3} /></label>
+            <label>Routine à suggérer<textarea value={activeClient.workspace.weeklyRoutine} onChange={(event) => updateSamPreparation('weeklyRoutine', event.target.value)} placeholder="Rythme de travail simple et réaliste" rows={3} /></label>
+            <label className="wide-field">Contexte exportable<textarea value={activeClient.workspace.exportContext} onChange={(event) => updateSamPreparation('exportContext', event.target.value)} placeholder="Contexte à remettre au client pour Notion ou pour son projet IA créé séparément dans ChatGPT. Aucun agent n’est intégré ici." rows={4} /></label>
+          </div>
+        </section>
+      </div>
+
+      <section className="panel diagnosis-panel" aria-labelledby="validated-deliverables-title">
+        <div className="panel-heading"><div><p className="section-kicker">Éléments envoyables au client</p><h2 id="validated-deliverables-title">Livrables validés</h2></div></div>
+        {validatedDeliverables.length === 0 ? <p className="muted">Aucun livrable validé pour l’instant. Les livrables validés peuvent être repris dans la synthèse client.</p> : null}
+        <div className="deliverable-list">
+          {validatedDeliverables.map((deliverable) => (
+            <article className="deliverable-row validated" key={deliverable.id}>
+              <strong>{deliverable.label}</strong>
+              <span className="status-chip">Validé</span>
+              <p>{deliverable.note || 'Livrable validé dans le cockpit.'}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+    </section>
   )
 }
 
@@ -551,8 +939,38 @@ function SamAnalysisSection({ analysis, updateSamAnalysis }: { analysis: SamAnal
         <label>Contradictions observées<textarea value={analysis.observedContradictions} onChange={(event) => updateSamAnalysis('observedContradictions', event.target.value)} rows={3} /></label>
         <label>Bloc prioritaire réel<textarea value={analysis.realPriorityBlock} onChange={(event) => updateSamAnalysis('realPriorityBlock', event.target.value)} rows={3} /></label>
         <label>Décision stratégique<textarea value={analysis.strategicDecision} onChange={(event) => updateSamAnalysis('strategicDecision', event.target.value)} rows={3} /></label>
+        <label>Décision du RDV<textarea value={analysis.meetingDecision} onChange={(event) => updateSamAnalysis('meetingDecision', event.target.value)} placeholder="Décision stratégique prise pendant l’échange" rows={3} /></label>
         <label>Prochaine action avant le prochain RDV<textarea value={analysis.nextActionBeforeMeeting} onChange={(event) => updateSamAnalysis('nextActionBeforeMeeting', event.target.value)} rows={3} /></label>
         <label>Notes internes complémentaires<textarea value={analysis.internalNotes} onChange={(event) => updateSamAnalysis('internalNotes', event.target.value)} rows={3} /></label>
+      </div>
+    </section>
+  )
+}
+
+function RecommendedAgentsSection({ agents, updateAgent }: { agents: RecommendedAgent[]; updateAgent: (agentId: string, updates: Partial<RecommendedAgent>) => void }) {
+  return (
+    <section className="panel diagnosis-panel" aria-labelledby="recommended-agents-title">
+      <div className="panel-heading">
+        <div>
+          <p className="section-kicker">Éléments envoyables au client</p>
+          <h2 id="recommended-agents-title">Agents IA recommandés</h2>
+        </div>
+        <p className="muted compact">Sélectionne 1 à 3 agents utiles pour la prochaine étape. Seuls les agents cochés partent dans le cockpit client.</p>
+      </div>
+      <div className="agent-config-list">
+        {agents.map((agent) => (
+          <article className="agent-config-row" key={agent.id}>
+            <label className="agent-enabled-toggle">
+              <input checked={agent.enabled} onChange={(event) => updateAgent(agent.id, { enabled: event.target.checked })} type="checkbox" />
+              <span>Recommander</span>
+            </label>
+            <div className="agent-config-main">
+              <label>Nom<input value={agent.name} onChange={(event) => updateAgent(agent.id, { name: event.target.value })} /></label>
+              <label>URL<input value={agent.url} onChange={(event) => updateAgent(agent.id, { url: event.target.value })} placeholder="https://..." /></label>
+              <label className="wide-field">Description courte<textarea value={agent.description} onChange={(event) => updateAgent(agent.id, { description: event.target.value })} rows={2} /></label>
+            </div>
+          </article>
+        ))}
       </div>
     </section>
   )
@@ -576,6 +994,76 @@ function SynthesesSection({ copySynthesis, generateSynthesis, message, syntheses
           </article>
         ))}
       </div>
+    </section>
+  )
+}
+
+function ClientAppExportSection({
+  block,
+  copyBlock,
+  generateBlock,
+  setBlock,
+}: {
+  block: string
+  copyBlock: () => void
+  generateBlock: () => void
+  setBlock: (value: string) => void
+}) {
+  return (
+    <section className="panel diagnosis-panel" aria-labelledby="client-app-title">
+      <div className="panel-heading">
+        <div>
+          <p className="section-kicker">Cockpit Client BC14</p>
+          <h2 id="client-app-title">Bloc application client</h2>
+        </div>
+        <p className="muted compact">Bloc structuré à envoyer au client pour mettre à jour son cockpit personnel. Il ne contient pas les notes internes Sam.</p>
+      </div>
+      <div className="actions-row">
+        <button className="primary-button" type="button" onClick={generateBlock}>Générer bloc application client</button>
+        <button className="ghost-button" type="button" onClick={copyBlock}>Copier bloc application</button>
+      </div>
+      <textarea
+        className="structured-output synthesis-output"
+        onChange={(event) => setBlock(event.target.value)}
+        placeholder="Le bloc Cockpit Client BC14 apparaîtra ici après génération."
+        rows={12}
+        value={block}
+      />
+    </section>
+  )
+}
+
+function ClientNotionExportSection({
+  block,
+  copyBlock,
+  generateBlock,
+  setBlock,
+}: {
+  block: string
+  copyBlock: () => void
+  generateBlock: () => void
+  setBlock: (value: string) => void
+}) {
+  return (
+    <section className="panel diagnosis-panel" aria-labelledby="client-follow-up-title">
+      <div className="panel-heading">
+        <div>
+          <p className="section-kicker">Carnet de Route Notion</p>
+          <h2 id="client-follow-up-title">Bloc Notion client</h2>
+        </div>
+        <p className="muted compact">Bloc markdown à copier-coller dans la page Notion du client. Il ne contient pas les notes internes Sam.</p>
+      </div>
+      <div className="actions-row">
+        <button className="primary-button" type="button" onClick={generateBlock}>Générer bloc Notion client</button>
+        <button className="ghost-button" type="button" onClick={copyBlock}>Copier bloc Notion</button>
+      </div>
+      <textarea
+        className="structured-output synthesis-output"
+        onChange={(event) => setBlock(event.target.value)}
+        placeholder="Le bloc Notion client apparaîtra ici après génération."
+        rows={12}
+        value={block}
+      />
     </section>
   )
 }
@@ -635,6 +1123,7 @@ function createClientFromPayload(payload: DiagnosticExportPayload, diagnostic: C
     },
     diagnostics: [diagnostic],
     deliverables: createDefaultDeliverables(),
+    workspace: normalizeSamPreparation(),
   }
 }
 
@@ -699,13 +1188,177 @@ function getClientRow(client: ClientRecord): ClientRow {
     activity: client.profile.activity,
     status: client.profile.status,
     lastScore: lastDiagnostic?.scoreGlobal ?? null,
-    currentPriority: lastDiagnostic?.strategicPriority ?? 'Aucune priorité calculée',
+    currentPriority: lastDiagnostic ? getEffectiveStrategicPriority(lastDiagnostic) : 'Aucune priorité calculée',
     lastDiagnosticDate: lastDiagnostic ? formatDate(lastDiagnostic.importedAt) : '',
   }
 }
 
 function updateClient(workbook: Workbook, clientId: string, updater: (client: ClientRecord) => ClientRecord): Workbook {
   return { ...workbook, clients: workbook.clients.map((client) => client.id === clientId ? updater(client) : client) }
+}
+
+function createWorkbookExport(workbook: Workbook, exportedAt = new Date().toISOString()): WorkbookExport {
+  return createClientBackup('sam-cockpit', {
+    storageKey,
+    workbook,
+    clientCount: workbook.clients.length,
+    activeClientId: workbook.activeClientId,
+    activeDiagnosticId: workbook.activeDiagnosticId,
+  }, exportedAt)
+}
+
+function createClientExport(client: ClientRecord, exportedAt = new Date().toISOString()): ClientExport {
+  return createClientBackup('sam-client-dossier', {
+    storageKey,
+    client,
+  }, exportedAt)
+}
+
+function parseWorkbookImport(text: string): { ok: true; workbook: Workbook } | { ok: false; error: string } {
+  if (!text.trim()) return { ok: false, error: 'Colle ou charge un fichier JSON avant d’importer.' }
+
+  try {
+    const parsed = JSON.parse(text) as unknown
+    const workbook = extractWorkbookFromImport(parsed)
+    if (!workbook) return { ok: false, error: 'Format JSON non reconnu. Importe un classeur BC14 ou un dossier client BC14.' }
+    if (workbook.clients.length === 0) return { ok: false, error: 'Le fichier ne contient aucun dossier client.' }
+    return { ok: true, workbook }
+  } catch {
+    return { ok: false, error: 'JSON illisible ou mal formé.' }
+  }
+}
+
+function extractWorkbookFromImport(value: unknown): Workbook | null {
+  if (!isRecord(value)) return null
+  const source = isRecord(value.data) ? value.data : value
+
+  if (isRecord(source.workbook) && Array.isArray(source.workbook.clients)) {
+    return normalizeWorkbook(source.workbook as Partial<Workbook>)
+  }
+
+  if (Array.isArray(source.clients)) {
+    return normalizeWorkbook(source as Partial<Workbook>)
+  }
+
+  if (isRecord(source.client)) {
+    const client = normalizeClient(source.client as Partial<ClientRecord>)
+    return {
+      clients: [client],
+      activeClientId: client.id,
+      activeDiagnosticId: client.diagnostics[client.diagnostics.length - 1]?.id ?? '',
+    }
+  }
+
+  return null
+}
+
+function mergeWorkbooks(current: Workbook, incoming: Workbook): Workbook {
+  const normalizedCurrent = normalizeWorkbook(current)
+  const normalizedIncoming = normalizeWorkbook(incoming)
+  let clients = [...normalizedCurrent.clients]
+
+  normalizedIncoming.clients.forEach((incomingClient) => {
+    const existingIndex = clients.findIndex((client) => sameClient(client, incomingClient))
+    if (existingIndex === -1) {
+      clients = [...clients, incomingClient]
+      return
+    }
+
+    clients = clients.map((client, index) => index === existingIndex ? mergeClientRecords(client, incomingClient) : client)
+  })
+
+  const activeClientId = normalizedIncoming.activeClientId || normalizedCurrent.activeClientId || (clients[0]?.id ?? '')
+  const activeClient = clients.find((client) => client.id === activeClientId) ?? clients[0]
+  const activeDiagnosticId = activeClient?.diagnostics.some((diagnostic) => diagnostic.id === normalizedIncoming.activeDiagnosticId)
+    ? normalizedIncoming.activeDiagnosticId
+    : activeClient?.diagnostics[activeClient.diagnostics.length - 1]?.id ?? ''
+
+  return { clients, activeClientId: activeClient?.id ?? '', activeDiagnosticId }
+}
+
+function mergeClientRecords(current: ClientRecord, incoming: ClientRecord): ClientRecord {
+  return {
+    ...current,
+    profile: mergeTextRecord(current.profile, incoming.profile),
+    diagnostics: mergeById(current.diagnostics, incoming.diagnostics),
+    deliverables: mergeDeliverables(current.deliverables, incoming.deliverables),
+    workspace: mergeSamPreparation(current.workspace, incoming.workspace),
+  }
+}
+
+
+function mergeSamPreparation(current: SamPreparation, incoming: SamPreparation): SamPreparation {
+  return {
+    ...mergeTextRecord(
+      {
+        sharedDecisions: current.sharedDecisions,
+        nextActions: current.nextActions,
+        ideas: current.ideas,
+        contentIdeas: current.contentIdeas,
+        editorialCalendar: current.editorialCalendar,
+        weeklyRoutine: current.weeklyRoutine,
+        exportContext: current.exportContext,
+      },
+      {
+        sharedDecisions: incoming.sharedDecisions,
+        nextActions: incoming.nextActions,
+        ideas: incoming.ideas,
+        contentIdeas: incoming.contentIdeas,
+        editorialCalendar: incoming.editorialCalendar,
+        weeklyRoutine: incoming.weeklyRoutine,
+        exportContext: incoming.exportContext,
+      },
+    ),
+    recommendedAgents: mergeAgents(current.recommendedAgents, incoming.recommendedAgents),
+  }
+}
+
+function mergeAgents(current: RecommendedAgent[], incoming: RecommendedAgent[]): RecommendedAgent[] {
+  const merged = [...current]
+  incoming.forEach((agent) => {
+    const index = merged.findIndex((existing) => existing.id === agent.id)
+    if (index === -1) merged.push(agent)
+    else merged[index] = { ...merged[index], ...agent }
+  })
+  return ensureAgentTemplates(merged)
+}
+
+function mergeTextRecord<T extends Record<string, string>>(current: T, incoming: T): T {
+  return Object.keys(current).reduce<T>((merged, key) => {
+    const field = key as keyof T
+    merged[field] = (incoming[field] || current[field]) as T[keyof T]
+    return merged
+  }, { ...current })
+}
+
+function mergeById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+  const merged = [...current]
+  incoming.forEach((item) => {
+    const index = merged.findIndex((existing) => existing.id === item.id)
+    if (index === -1) merged.push(item)
+    else merged[index] = item
+  })
+  return merged
+}
+
+function mergeDeliverables(current: Deliverable[], incoming: Deliverable[]): Deliverable[] {
+  const merged = [...current]
+  incoming.forEach((item) => {
+    const index = merged.findIndex((existing) => existing.id === item.id || existing.label === item.label)
+    if (index === -1) merged.push(item)
+    else merged[index] = { ...merged[index], ...item, note: item.note || merged[index].note }
+  })
+  return merged
+}
+
+function sameClient(a: ClientRecord, b: ClientRecord): boolean {
+  const emailA = a.profile.email.trim().toLowerCase()
+  const emailB = b.profile.email.trim().toLowerCase()
+  return Boolean(emailA && emailB && emailA === emailB) || a.id === b.id
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function loadWorkbook(): Workbook {
@@ -732,6 +1385,29 @@ function normalizeWorkbook(value: Partial<Workbook>): Workbook {
   return { clients, activeClientId, activeDiagnosticId }
 }
 
+
+function normalizeSamPreparation(value?: Partial<SamPreparation>): SamPreparation {
+  return {
+    ...emptySamPreparation,
+    ...value,
+    recommendedAgents: ensureAgentTemplates(value?.recommendedAgents),
+  }
+}
+
+function ensureAgentTemplates(agents: RecommendedAgent[] = []): RecommendedAgent[] {
+  return agentTemplates.map((template) => normalizeRecommendedAgent(template, agents.find((agent) => agent.id === template.id)))
+}
+
+function normalizeRecommendedAgent(template: RecommendedAgent, saved?: Partial<RecommendedAgent> & { purpose?: string; link?: string }): RecommendedAgent {
+  return {
+    ...template,
+    ...saved,
+    url: saved?.url ?? saved?.link ?? template.url,
+    description: saved?.description ?? saved?.purpose ?? template.description,
+    enabled: saved?.enabled ?? template.enabled,
+  }
+}
+
 function normalizeClient(value: Partial<ClientRecord>): ClientRecord {
   const diagnostics = (value.diagnostics ?? []).map(normalizeDiagnostic)
   return {
@@ -739,6 +1415,7 @@ function normalizeClient(value: Partial<ClientRecord>): ClientRecord {
     profile: { status: 'prospect', name: '', email: '', activity: '', mainGoal: '', mainProblem: '', currentOffer: '', currentTarget: '', quickContext: '', ...value.profile },
     diagnostics,
     deliverables: value.deliverables?.length ? value.deliverables.map((deliverable) => ({ id: deliverable.id, label: deliverable.label, status: deliverable.status, note: deliverable.note })) : createDefaultDeliverables(),
+    workspace: normalizeSamPreparation(value.workspace),
   }
 }
 
@@ -774,6 +1451,7 @@ function migrateLegacyCockpit(value: { client?: Partial<ClientProfile>; answers?
     profile: { status: 'prospect', name: '', email: '', activity: '', mainGoal: '', mainProblem: '', currentOffer: '', currentTarget: '', quickContext: '', ...value.client },
     diagnostics: [diagnostic],
     deliverables: createDefaultDeliverables(),
+    workspace: normalizeSamPreparation(),
   }
   return { clients: [client], activeClientId: client.id, activeDiagnosticId: diagnostic.id }
 }
@@ -798,21 +1476,226 @@ function dimensionDisplay(dimension: DimensionKey): string {
   }[dimension]
 }
 
+function capitalizeFirst(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1)
+}
+
+function getEffectiveStrategicPriority(diagnostic: ClientDiagnostic): string {
+  return diagnostic.samAnalysis.realPriorityBlock.trim() || diagnostic.samAnalysis.strategicDecision.trim() || diagnostic.strategicPriority
+}
+
+function getEffectiveNextAction(diagnostic: ClientDiagnostic, client?: ClientRecord): string {
+  return diagnostic.samAnalysis.nextActionBeforeMeeting.trim() || client?.workspace.nextActions.trim() || getNextAction(diagnostic.redZone)
+}
+
+function getEffectiveMeetingDecision(diagnostic: ClientDiagnostic): string {
+  return diagnostic.samAnalysis.meetingDecision.trim() || diagnostic.samAnalysis.strategicDecision.trim()
+}
+
+function formatActionPlan(value: string): string {
+  const cleaned = value.trim()
+  if (!cleaned) return '- Action à préciser pendant le prochain échange.'
+
+  const items = cleaned
+    .split(/\n+|;|\s+puis\s+|\s+ensuite\s+/i)
+    .map((item) => item.replace(/^[-•*]+\s*/, '').trim())
+    .filter(Boolean)
+
+  return (items.length ? items : [cleaned]).map((item) => `- ${item}`).join('\n')
+}
+
+function formatDeliverablesForSynthesis(deliverables: Deliverable[]): string {
+  const visibleDeliverables = deliverables.filter((deliverable) => deliverable.status === 'doing' || deliverable.status === 'validated')
+  if (visibleDeliverables.length === 0) return 'Aucun livrable BC14 n’est encore marqué comme en cours ou validé.'
+
+  return visibleDeliverables
+    .map((deliverable) => `✓ ${deliverable.label} — ${deliverableStatusLabels[deliverable.status]}`)
+    .join('\n')
+}
+
+
+function getSelectedAgents(agents: RecommendedAgent[]): RecommendedAgent[] {
+  return agents.filter((agent) => agent.enabled && agent.name.trim()).slice(0, 3)
+}
+
+function getAgentsForClientBlock(agents: RecommendedAgent[]) {
+  return getSelectedAgents(agents).map((agent) => ({
+    name: agent.name,
+    url: agent.url,
+    description: agent.description,
+  }))
+}
+
+function formatAgentsForSynthesis(agents: RecommendedAgent[]): string {
+  const selectedAgents = getSelectedAgents(agents)
+  if (selectedAgents.length === 0) return 'Aucun agent IA n’est recommandé pour cette étape.'
+
+  return selectedAgents.map((agent) => `### ${agent.name}\n\n${agent.description || 'Agent recommandé pour avancer sur la priorité actuelle.'}\n\nLien :\n${agent.url || 'Lien à demander à Sam.'}`).join('\n\n')
+}
+
+function formatAgentsForNotion(agents: RecommendedAgent[]): string {
+  const selectedAgents = getSelectedAgents(agents)
+  if (selectedAgents.length === 0) return '- Aucun agent IA recommandé pour cette étape.'
+
+  return selectedAgents.map((agent) => `- **${agent.name}**\n  - ${agent.description || 'Agent recommandé pour avancer sur la priorité actuelle.'}\n  - Lien : ${agent.url || 'À demander à Sam'}`).join('\n')
+}
+
+function buildClientAppBlock(client: ClientRecord, diagnostic: ClientDiagnostic): string {
+  const latestSynthesis = diagnostic.syntheses[diagnostic.syntheses.length - 1]?.content || buildClientSynthesis(client, diagnostic)
+  const nextAction = getEffectiveNextAction(diagnostic, client)
+  const sessionDate = new Date().toISOString()
+  const initialScore = client.diagnostics[0]?.scoreGlobal ?? diagnostic.scoreGlobal
+
+  return createClientCockpitBlock({
+    clientName: client.profile.name || 'Client',
+    sessionDate,
+    currentScore: diagnostic.scoreGlobal,
+    initialScore,
+    targetScore: 100,
+    currentStage: dimensionLabels[diagnostic.redZone],
+    priority: getEffectiveStrategicPriority(diagnostic),
+    decision: getEffectiveMeetingDecision(diagnostic) || client.workspace.sharedDecisions.trim() || 'À compléter avec Sam.',
+    summary: latestSynthesis,
+    nextMeeting: '',
+    actions: splitActionItems(nextAction).map((label, index) => ({
+      id: `action-${index + 1}`,
+      label,
+      status: 'todo',
+      due: '',
+      note: '',
+    })),
+    deliverables: client.deliverables.map((deliverable) => ({
+      name: deliverable.label,
+      status: deliverable.status,
+      note: deliverable.note,
+    })),
+    recommendedAgents: getAgentsForClientBlock(client.workspace.recommendedAgents),
+    scoresByPillar: {
+      clarte: diagnostic.consultantScores.clarte,
+      offre: diagnostic.consultantScores.offre,
+      tunnel: diagnostic.consultantScores.tunnel,
+      contenu: diagnostic.consultantScores.contenu,
+      execution: diagnostic.consultantScores.execution,
+    },
+  })
+}
+
+
+function buildNotionClientBlock(client: ClientRecord, diagnostic: ClientDiagnostic): string {
+  const latestSynthesis = diagnostic.syntheses[diagnostic.syntheses.length - 1]?.content || buildClientSynthesis(client, diagnostic)
+  const nextAction = getEffectiveNextAction(diagnostic, client)
+  const actionItems = formatNotionActions(nextAction)
+  const deliverables = formatNotionDeliverables(client.deliverables)
+  const agents = formatAgentsForNotion(client.workspace.recommendedAgents)
+  const decision = getEffectiveMeetingDecision(diagnostic) || client.workspace.sharedDecisions.trim() || 'À compléter.'
+  const activity = client.profile.activity || 'À compléter.'
+  const mainGoal = client.profile.mainGoal || 'À compléter.'
+  const priority = getEffectiveStrategicPriority(diagnostic)
+  const pillar = dimensionLabels[diagnostic.redZone]
+
+  return `# Carnet de Route BC14 — ${client.profile.name || 'Client'}
+
+> Bloc généré depuis le Cockpit Sam — à coller dans la section "Synthèses RDV" de la page Notion client.
+
+## Point de départ
+- Activité : ${activity}
+- Objectif principal : ${mainGoal}
+- Score diagnostic : ${diagnostic.scoreGlobal}/100
+- Priorité actuelle : ${priority}
+- Pilier travaillé : ${pillar}
+
+## Lecture du RDV
+${extractSynthesisIntro(latestSynthesis)}
+
+## Décision retenue
+${decision}
+
+## Actions avant le prochain RDV
+${actionItems}
+
+## Livrables BC14
+${deliverables}
+
+## Agents IA recommandés
+${agents}
+
+## Synthèse
+${latestSynthesis}
+
+## Prochain RDV
+À compléter.`
+}
+
+function formatNotionActions(value: string): string {
+  const items = splitActionItems(value)
+  if (items.length === 0) return '- [ ] À compléter.'
+  return items.map((item) => `- [ ] ${item}`).join('\n')
+}
+
+function formatNotionDeliverables(deliverables: Deliverable[]): string {
+  const requiredLabels = [
+    'Carte stratégique',
+    'Offre 1 page',
+    'Message central',
+    'Tunnel simple',
+    'Page de capture / vente',
+    'Plan de contenu',
+    'Séquence email',
+    'Projet Bras Droit IA',
+  ]
+
+  return requiredLabels.map((label) => {
+    const deliverable = findDeliverableForNotion(label, deliverables)
+    const status = deliverable ? deliverableStatusLabels[deliverable.status] : 'À faire'
+    return `- [ ] ${label} — ${status}`
+  }).join('\n')
+}
+
+function findDeliverableForNotion(label: string, deliverables: Deliverable[]): Deliverable | undefined {
+  if (label === 'Projet Bras Droit IA') {
+    return deliverables.find((deliverable) => deliverable.label === 'Projet Bras Droit IA' || deliverable.label === 'Contexte exportable')
+  }
+
+  return deliverables.find((deliverable) => deliverable.label === label)
+}
+
+function splitActionItems(value: string): string[] {
+  const cleaned = value.trim()
+  if (!cleaned) return []
+
+  const items = cleaned
+    .split(/\n+|;|\s+puis\s+|\s+ensuite\s+/i)
+    .map((item) => item.replace(/^[-•*]+\s*/, '').trim())
+    .filter(Boolean)
+
+  return items.length ? items : [cleaned]
+}
+
+function extractSynthesisIntro(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return 'Résumé à compléter.'
+
+  const withoutTitle = trimmed.replace(/^# .*$/m, '').trim()
+  const firstSection = withoutTitle.split(/\n## /)[0]?.trim()
+  return firstSection || 'Résumé à compléter.'
+}
+
 function buildClientSynthesis(client: ClientRecord, diagnostic: ClientDiagnostic): string {
   const clientName = client.profile.name || 'le client'
-  const redZoneLabel = dimensionLabels[diagnostic.redZone]
   const redZoneReadable = dimensionDisplay(diagnostic.redZone)
+  const redZoneSentenceLabel = capitalizeFirst(redZoneReadable)
   const solidDimensions = diagnosticDimensions.filter((dimension) => diagnostic.consultantScores[dimension.id] >= 14).map((dimension) => dimension.label)
   const clientNotes = Object.values(diagnostic.answers).map((answer) => answer?.clientNote?.trim()).filter(Boolean).slice(0, 3)
-  const hasInternalPriority = Boolean(diagnostic.samAnalysis.realPriorityBlock.trim())
-  const hasStrategicDecision = Boolean(diagnostic.samAnalysis.strategicDecision.trim())
-  const hasSpecificNextAction = Boolean(diagnostic.samAnalysis.nextActionBeforeMeeting.trim())
-  const priority = hasInternalPriority
-    ? 'La lecture du rendez-vous confirme que cet axe doit être traité en premier, avant d’ajouter de nouvelles actions ou de complexifier le système.'
-    : diagnostic.strategicPriority
-  const nextAction = hasSpecificNextAction
-    ? `La prochaine étape consiste à poser une action courte, concrète et directement reliée à ${redZoneReadable}, afin d’arriver au prochain échange avec un élément vérifiable.`
-    : getNextAction(diagnostic.redZone)
+  const realPriorityBlock = diagnostic.samAnalysis.realPriorityBlock.trim()
+  const priority = getEffectiveStrategicPriority(diagnostic)
+  const meetingDecision = getEffectiveMeetingDecision(diagnostic)
+  const nextAction = getEffectiveNextAction(diagnostic, client)
+  const priorityExplanation = realPriorityBlock
+    ? `La priorité est donc : ${realPriorityBlock}.`
+    : priority
+  const actionPlan = formatActionPlan(nextAction)
+  const deliverablesList = formatDeliverablesForSynthesis(client.deliverables)
+  const agentsList = formatAgentsForSynthesis(client.workspace.recommendedAgents)
 
   return `# Synthèse du diagnostic BC14
 
@@ -834,23 +1717,31 @@ ${clientNotes.length > 0 ? `Les notes partagées dans le diagnostic montrent not
 
 ## 4. Ce qui bloque aujourd’hui
 
-${redZoneReadable.charAt(0).toUpperCase() + redZoneReadable.slice(1)} semble être le premier axe à consolider, car plusieurs éléments demandent encore à être formulés plus simplement et reliés à une décision claire. ${diagnostic.samAnalysis.observedBlurZones.trim() ? 'Pendant l’échange, certains points ont montré qu’un travail de clarification aiderait à rendre le système plus immédiatement compréhensible.' : ''} ${diagnostic.samAnalysis.observedContradictions.trim() ? 'Il existe aussi quelques écarts à aligner entre l’intention, la formulation et la mise en action.' : ''}
+${redZoneSentenceLabel} apparaît comme la zone la moins structurée dans le diagnostic. Cela ne veut pas dire qu’il faut la traiter seule : cette lecture sert surtout à comprendre où le système manque aujourd’hui de fluidité.
 
 ## 5. Priorité recommandée
 
-La priorité recommandée est : ${redZoneLabel}.
+${priorityExplanation}
 
-${priority}
+Cette priorité sert à avancer dans le bon ordre, sans ajouter de complexité avant d’avoir consolidé le bloc qui conditionne la suite.
 
-${hasStrategicDecision ? 'Décision retenue pendant le rendez-vous : concentrer le travail sur l’axe prioritaire avant d’élargir le plan d’action.' : ''}
+## 6. Décision retenue
 
-## 6. Prochaine action
+${meetingDecision || 'Décision à préciser à l’issue du rendez-vous.'}
 
-${nextAction}
+## 7. Plan d'action avant le prochain RDV
 
-Cette action doit rester simple, observable et réalisable avant le prochain échange.
+${actionPlan}
 
-## 7. Conclusion
+## 8. Livrables BC14
+
+${deliverablesList}
+
+## 9. Agents recommandés pour cette étape
+
+${agentsList}
+
+## 10. Conclusion
 
 Ce diagnostic sert à clarifier, pas à juger. L’enjeu est de transformer progressivement une activité encore partiellement floue en système plus clair, plus structuré et plus facile à vendre.`
 }

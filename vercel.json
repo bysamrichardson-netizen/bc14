@@ -1,4 +1,11 @@
 {
+  "redirects": [
+    {
+      "source": "/cockpit",
+      "destination": "/diagnostic-bc14",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/(.*)",
