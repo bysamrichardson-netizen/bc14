@@ -1,5 +1,6 @@
 export const clientCockpitStartMarker = '---BC14-SUIVI-CLIENT-v1---'
 export const clientCockpitEndMarker = '---FIN-BC14-SUIVI-CLIENT---'
+export const defaultSamCalendlyUrl = 'https://calendly.com/bysamrichardson/30min'
 
 export type ClientActionStatus = 'todo' | 'doing' | 'done'
 export type ClientDeliverableStatus = 'todo' | 'doing' | 'validated'
@@ -44,6 +45,7 @@ export type ClientCockpitPayload = {
   decision: string
   summary: string
   nextMeeting: string
+  bookingUrl: string
   actions: ClientFollowUpAction[]
   deliverables: ClientFollowUpDeliverable[]
   recommendedAgents: ClientRecommendedAgent[]
@@ -106,6 +108,7 @@ function validatePayload(value: unknown): { ok: true; payload: ClientCockpitPayl
       decision: value.decision as string,
       summary: value.summary as string,
       nextMeeting: typeof value.nextMeeting === 'string' ? value.nextMeeting : '',
+      bookingUrl: normalizeBookingUrl(value.bookingUrl),
       actions: value.actions.map(normalizeAction).filter(Boolean) as ClientFollowUpAction[],
       deliverables: value.deliverables.map(normalizeDeliverable).filter(Boolean) as ClientFollowUpDeliverable[],
       recommendedAgents: Array.isArray(value.recommendedAgents) ? value.recommendedAgents.map(normalizeAgent).filter(Boolean) as ClientRecommendedAgent[] : [],
@@ -140,6 +143,17 @@ function normalizeAgent(value: unknown): ClientRecommendedAgent | null {
     name: value.name,
     url: typeof value.url === 'string' ? value.url : typeof value.link === 'string' ? value.link : '',
     description: typeof value.description === 'string' ? value.description : typeof value.purpose === 'string' ? value.purpose : '',
+  }
+}
+
+function normalizeBookingUrl(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return defaultSamCalendlyUrl
+
+  try {
+    const url = new URL(value.trim())
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : ''
+  } catch {
+    return ''
   }
 }
 

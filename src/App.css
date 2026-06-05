@@ -590,6 +590,17 @@ input[type='range'] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.client-send-config,
+.client-send-output-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.client-send-output {
+  min-height: 320px;
+}
+
 .synthesis-output {
   line-height: 1.55;
   min-height: 460px;
@@ -816,6 +827,8 @@ input[type='range'] {
   .diagnosis-row,
   .answer-grid,
   .analysis-grid,
+  .client-send-config,
+  .client-send-output-grid,
   .client-row,
   .deliverable-row {
     grid-template-columns: 1fr;
@@ -1192,6 +1205,32 @@ input[type='range'] {
 
 .client-focus-grid {
   align-items: stretch;
+}
+
+.client-booking-button {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+  margin-top: 14px;
+  text-decoration: none;
+}
+
+.client-booking-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.wide-booking-button {
+  align-self: flex-start;
+}
+
+.client-booking-url {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
 }
 
 .compact-progress-grid {

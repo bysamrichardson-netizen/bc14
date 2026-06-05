@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  defaultSamCalendlyUrl,
   parseClientCockpitBlock,
   type ClientActionStatus,
   type ClientCockpitPayload,
@@ -66,6 +67,7 @@ export function ClientCockpitView({ onOpenDiagnostic }: { onOpenDiagnostic?: () 
   const [message, setMessage] = useState('')
 
   const latestUpdate = state.updates[state.updates.length - 1] ?? null
+  const bookingUrl = latestUpdate ? latestUpdate.bookingUrl || defaultSamCalendlyUrl : defaultSamCalendlyUrl
   const scoreProgress = latestUpdate ? getPercent(latestUpdate.currentScore, latestUpdate.targetScore) : 0
   const scoreGain = latestUpdate ? Math.max(0, latestUpdate.currentScore - latestUpdate.initialScore) : 0
   const scoreRemaining = latestUpdate ? Math.max(0, latestUpdate.targetScore - latestUpdate.currentScore) : 0
@@ -152,6 +154,7 @@ export function ClientCockpitView({ onOpenDiagnostic }: { onOpenDiagnostic?: () 
       decision: update.decision,
       summary: update.summary,
       nextMeeting: update.nextMeeting,
+      bookingUrl: update.bookingUrl || defaultSamCalendlyUrl,
       scoresByPillar: update.scoresByPillar,
     }))
     const backup = createClientBackup('client-cockpit', {
@@ -231,7 +234,16 @@ export function ClientCockpitView({ onOpenDiagnostic }: { onOpenDiagnostic?: () 
               <div className="priority-block empty">
                 <span>Prochain RDV</span>
                 <p>{latestUpdate.nextMeeting || 'À compléter avec Sam.'}</p>
+                <a className="primary-button client-booking-button" href={bookingUrl} rel="noreferrer" target="_blank">Réserver le prochain RDV</a>
               </div>
+            </section>
+
+            <section className="panel client-booking-panel" aria-labelledby="client-booking-title">
+              <p className="section-kicker">Prochain échange</p>
+              <h2 id="client-booking-title">Réserver le prochain RDV</h2>
+              <p className="muted">Choisis directement un créneau avec Sam quand tu es prêt à caler le prochain point.</p>
+              <a className="primary-button client-booking-button wide-booking-button" href={bookingUrl} rel="noreferrer" target="_blank">Ouvrir le Calendly</a>
+              <a className="client-booking-url" href={bookingUrl} rel="noreferrer" target="_blank">{bookingUrl}</a>
             </section>
 
             <section className="panel" aria-labelledby="client-actions-title">

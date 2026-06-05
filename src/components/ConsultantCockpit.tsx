@@ -16,8 +16,9 @@ import {
   type DimensionScores,
 } from '../lib/diagnosticScoring'
 import { parseDiagnosticBlock, type DiagnosticExportPayload } from '../lib/diagnosticImportExport'
-import { createClientCockpitBlock } from '../lib/clientCockpitSync'
+import { createClientCockpitBlock, defaultSamCalendlyUrl } from '../lib/clientCockpitSync'
 import { createBackupFilename, createClientBackup, downloadJsonBackup } from '../lib/clientBackupExport'
+import { buildClientEmail, buildClientWhatsApp, defaultClientEmailSubject } from '../lib/clientSendMessage'
 
 type ClientStatus = 'prospect' | 'autonome' | 'premium' | 'termine'
 type DeliverableStatus = 'todo' | 'doing' | 'validated'
@@ -86,6 +87,10 @@ type SamPreparation = {
   editorialCalendar: string
   weeklyRoutine: string
   exportContext: string
+  clientCockpitUrl: string
+  clientCalendlyUrl: string
+  clientEmailSubject: string
+  clientEmailIntro: string
   recommendedAgents: RecommendedAgent[]
 }
 
@@ -155,6 +160,10 @@ const emptySamPreparation: SamPreparation = {
   editorialCalendar: '',
   weeklyRoutine: '',
   exportContext: '',
+  clientCockpitUrl: '',
+  clientCalendlyUrl: defaultSamCalendlyUrl,
+  clientEmailSubject: defaultClientEmailSubject,
+  clientEmailIntro: '',
   recommendedAgents: [],
 }
 
@@ -235,6 +244,8 @@ export function ConsultantCockpit() {
   const [workbookImportText, setWorkbookImportText] = useState('')
   const [clientNotionBlock, setClientNotionBlock] = useState('')
   const [clientAppBlock, setClientAppBlock] = useState('')
+  const [clientEmailMessage, setClientEmailMessage] = useState('')
+  const [clientWhatsAppMessage, setClientWhatsAppMessage] = useState('')
   const [message, setMessage] = useState('')
 
   const activeClient = workbook.clients.find((client) => client.id === workbook.activeClientId) ?? null
@@ -247,6 +258,13 @@ export function ConsultantCockpit() {
   }, [workbook])
 
   const clientRows = useMemo(() => workbook.clients.map(getClientRow), [workbook.clients])
+
+  const clearGeneratedClientExports = () => {
+    setClientNotionBlock('')
+    setClientAppBlock('')
+    setClientEmailMessage('')
+    setClientWhatsAppMessage('')
+  }
 
   const importDiagnostic = () => {
     const result = parseDiagnosticBlock(importText)
@@ -287,6 +305,7 @@ export function ConsultantCockpit() {
     })
 
     setImportText('')
+    clearGeneratedClientExports()
     setView('dossier')
     setMessage(openedClientId ? 'Diagnostic importé dans le dossier client.' : 'Diagnostic importé.')
   }
@@ -298,6 +317,7 @@ export function ConsultantCockpit() {
       activeClientId: clientId,
       activeDiagnosticId: client?.diagnostics[client.diagnostics.length - 1]?.id ?? '',
     }))
+    clearGeneratedClientExports()
     setView('dossier')
     setMessage('')
   }
@@ -483,6 +503,64 @@ export function ConsultantCockpit() {
     }
   }
 
+  const generateClientEmail = () => {
+    if (!activeClient || !activeDiagnostic) {
+      setMessage('Ouvre d’abord un dossier client pour générer un email.')
+      return
+    }
+
+    const appBlock = buildClientAppBlock(activeClient, activeDiagnostic)
+    const latestSynthesis = getLatestClientSynthesis(activeClient, activeDiagnostic)
+    setClientAppBlock(appBlock)
+    setClientEmailMessage(buildClientEmail({
+      appBlock,
+      clientName: activeClient.profile.name,
+      cockpitUrl: activeClient.workspace.clientCockpitUrl,
+      introduction: activeClient.workspace.clientEmailIntro,
+      subject: activeClient.workspace.clientEmailSubject,
+      synthesis: latestSynthesis,
+    }))
+    setMessage('Email client généré. Aucun envoi automatique n’a été effectué.')
+  }
+
+  const generateClientWhatsApp = () => {
+    if (!activeClient) {
+      setMessage('Ouvre d’abord un dossier client pour générer un message WhatsApp.')
+      return
+    }
+
+    setClientWhatsAppMessage(buildClientWhatsApp(activeClient.profile.name))
+    setMessage('Message WhatsApp généré. Aucun envoi automatique n’a été effectué.')
+  }
+
+  const copyClientEmail = async () => {
+    await copyClientSendMessage(clientEmailMessage, 'Génère d’abord un email client.', 'Email client copié.')
+  }
+
+  const copyClientWhatsApp = async () => {
+    await copyClientSendMessage(clientWhatsAppMessage, 'Génère d’abord un message WhatsApp.', 'Message WhatsApp copié.')
+  }
+
+  const copyClientSendMessage = async (value: string, emptyMessage: string, successMessage: string) => {
+    if (!value) {
+      setMessage(emptyMessage)
+      return
+    }
+
+    try {
+      await navigator.clipboard.writeText(value)
+      setMessage(successMessage)
+    } catch {
+      setMessage('Copie automatique indisponible : sélectionne le message et copie-le manuellement.')
+    }
+  }
+
+  const resetClientSendMessages = () => {
+    setClientEmailMessage('')
+    setClientWhatsAppMessage('')
+    setMessage('Messages d’envoi réinitialisés.')
+  }
+
   return (
     <main className="app-shell">
       <header className="topbar">
@@ -517,18 +595,30 @@ export function ConsultantCockpit() {
           activeClient={activeClient}
           activeDiagnostic={activeDiagnostic}
           clientAppBlock={clientAppBlock}
+          clientEmailMessage={clientEmailMessage}
           clientNotionBlock={clientNotionBlock}
+          clientWhatsAppMessage={clientWhatsAppMessage}
           copyClientAppBlock={copyClientAppBlock}
+          copyClientEmail={copyClientEmail}
           copyClientNotionBlock={copyClientNotionBlock}
+          copyClientWhatsApp={copyClientWhatsApp}
           copySynthesis={copySynthesis}
           exportActiveClient={exportActiveClient}
           generateClientAppBlock={generateClientAppBlock}
+          generateClientEmail={generateClientEmail}
           generateClientNotionBlock={generateClientNotionBlock}
+          generateClientWhatsApp={generateClientWhatsApp}
           generateSynthesis={generateSynthesis}
+          resetClientSendMessages={resetClientSendMessages}
           setClientAppBlock={setClientAppBlock}
+          setClientEmailMessage={setClientEmailMessage}
           setClientNotionBlock={setClientNotionBlock}
+          setClientWhatsAppMessage={setClientWhatsAppMessage}
           message={message}
-          setActiveDiagnostic={(diagnosticId) => setWorkbook((current) => ({ ...current, activeDiagnosticId: diagnosticId }))}
+          setActiveDiagnostic={(diagnosticId) => {
+            setWorkbook((current) => ({ ...current, activeDiagnosticId: diagnosticId }))
+            clearGeneratedClientExports()
+          }}
           updateClientProfile={updateClientProfile}
           updateConsultantScore={updateConsultantScore}
           updateDeliverable={updateDeliverable}
@@ -674,16 +764,25 @@ function ClientDossierView({
   activeClient,
   activeDiagnostic,
   clientAppBlock,
+  clientEmailMessage,
   clientNotionBlock,
+  clientWhatsAppMessage,
   copyClientAppBlock,
+  copyClientEmail,
   copyClientNotionBlock,
+  copyClientWhatsApp,
   copySynthesis,
   exportActiveClient,
   generateClientAppBlock,
+  generateClientEmail,
   generateClientNotionBlock,
+  generateClientWhatsApp,
   generateSynthesis,
+  resetClientSendMessages,
   setClientAppBlock,
+  setClientEmailMessage,
   setClientNotionBlock,
+  setClientWhatsAppMessage,
   message,
   setActiveDiagnostic,
   updateClientProfile,
@@ -697,16 +796,25 @@ function ClientDossierView({
   activeClient: ClientRecord
   activeDiagnostic: ClientDiagnostic
   clientAppBlock: string
+  clientEmailMessage: string
   clientNotionBlock: string
+  clientWhatsAppMessage: string
   copyClientAppBlock: () => void
+  copyClientEmail: () => void
   copyClientNotionBlock: () => void
+  copyClientWhatsApp: () => void
   copySynthesis: (content: string) => void
   exportActiveClient: () => void
   generateClientAppBlock: () => void
+  generateClientEmail: () => void
   generateClientNotionBlock: () => void
+  generateClientWhatsApp: () => void
   generateSynthesis: () => void
+  resetClientSendMessages: () => void
   setClientAppBlock: (value: string) => void
+  setClientEmailMessage: (value: string) => void
   setClientNotionBlock: (value: string) => void
+  setClientWhatsAppMessage: (value: string) => void
   message: string
   setActiveDiagnostic: (diagnosticId: string) => void
   updateClientProfile: (field: keyof ClientProfile, value: string) => void
@@ -794,6 +902,19 @@ function ClientDossierView({
       <RecommendedAgentsSection agents={activeClient.workspace.recommendedAgents} updateAgent={updateRecommendedAgent} />
       <SynthesesSection copySynthesis={copySynthesis} generateSynthesis={generateSynthesis} message={message} syntheses={activeDiagnostic.syntheses} updateSynthesis={updateSynthesis} />
       <ClientAppExportSection block={clientAppBlock} copyBlock={copyClientAppBlock} generateBlock={generateClientAppBlock} setBlock={setClientAppBlock} />
+      <ClientSendMessageSection
+        client={activeClient}
+        copyEmail={copyClientEmail}
+        copyWhatsApp={copyClientWhatsApp}
+        emailMessage={clientEmailMessage}
+        generateEmail={generateClientEmail}
+        generateWhatsApp={generateClientWhatsApp}
+        resetMessages={resetClientSendMessages}
+        setEmailMessage={setClientEmailMessage}
+        setWhatsAppMessage={setClientWhatsAppMessage}
+        updateSamPreparation={updateSamPreparation}
+        whatsAppMessage={clientWhatsAppMessage}
+      />
       <ClientNotionExportSection block={clientNotionBlock} copyBlock={copyClientNotionBlock} generateBlock={generateClientNotionBlock} setBlock={setClientNotionBlock} />
       <DeliverablesSection deliverables={activeClient.deliverables} updateDeliverable={updateDeliverable} />
       <AnswersSection activeDiagnostic={activeDiagnostic} />
@@ -1068,6 +1189,64 @@ function ClientNotionExportSection({
   )
 }
 
+function ClientSendMessageSection({
+  client,
+  copyEmail,
+  copyWhatsApp,
+  emailMessage,
+  generateEmail,
+  generateWhatsApp,
+  resetMessages,
+  setEmailMessage,
+  setWhatsAppMessage,
+  updateSamPreparation,
+  whatsAppMessage,
+}: {
+  client: ClientRecord
+  copyEmail: () => void
+  copyWhatsApp: () => void
+  emailMessage: string
+  generateEmail: () => void
+  generateWhatsApp: () => void
+  resetMessages: () => void
+  setEmailMessage: (value: string) => void
+  setWhatsAppMessage: (value: string) => void
+  updateSamPreparation: (field: keyof SamPreparation, value: string) => void
+  whatsAppMessage: string
+}) {
+  return (
+    <section className="panel diagnosis-panel" aria-labelledby="client-send-message-title">
+      <div className="panel-heading">
+        <div>
+          <p className="section-kicker">Après le RDV</p>
+          <h2 id="client-send-message-title">Message d’envoi client</h2>
+        </div>
+        <p className="muted compact">Génère des textes prêts à copier-coller. Aucun email ni message n’est envoyé automatiquement.</p>
+      </div>
+
+      <div className="client-send-config">
+        <label>Lien cockpit client public<input type="url" value={client.workspace.clientCockpitUrl} onChange={(event) => updateSamPreparation('clientCockpitUrl', event.target.value)} placeholder="https://.../client-bc14" /></label>
+        <label>Lien Calendly de Sam<input type="url" value={client.workspace.clientCalendlyUrl} onChange={(event) => updateSamPreparation('clientCalendlyUrl', event.target.value)} placeholder="https://calendly.com/..." /></label>
+        <label className="wide-field">Objet du mail<input value={client.workspace.clientEmailSubject} onChange={(event) => updateSamPreparation('clientEmailSubject', event.target.value)} /></label>
+        <label className="wide-field">Texte d’introduction optionnel<textarea value={client.workspace.clientEmailIntro} onChange={(event) => updateSamPreparation('clientEmailIntro', event.target.value)} placeholder="Ajoute ici une phrase personnelle avant le message standard." rows={3} /></label>
+      </div>
+
+      <div className="actions-row">
+        <button className="primary-button" type="button" onClick={generateEmail}>Générer email client</button>
+        <button className="primary-button" type="button" onClick={generateWhatsApp}>Générer WhatsApp court</button>
+        <button className="ghost-button" type="button" onClick={copyEmail}>Copier email</button>
+        <button className="ghost-button" type="button" onClick={copyWhatsApp}>Copier WhatsApp</button>
+        <button className="ghost-button" type="button" onClick={resetMessages}>Réinitialiser message</button>
+      </div>
+
+      <div className="client-send-output-grid">
+        <label>Email client<textarea className="structured-output client-send-output" value={emailMessage} onChange={(event) => setEmailMessage(event.target.value)} placeholder="L’email client apparaîtra ici après génération." rows={20} /></label>
+        <label>WhatsApp court<textarea className="structured-output client-send-output" value={whatsAppMessage} onChange={(event) => setWhatsAppMessage(event.target.value)} placeholder="Le message WhatsApp apparaîtra ici après génération." rows={10} /></label>
+      </div>
+    </section>
+  )
+}
+
 function DeliverablesSection({ deliverables, updateDeliverable }: { deliverables: Deliverable[]; updateDeliverable: (deliverableId: string, updates: Partial<Deliverable>) => void }) {
   return (
     <section className="panel diagnosis-panel" aria-labelledby="deliverables-title">
@@ -1298,6 +1477,10 @@ function mergeSamPreparation(current: SamPreparation, incoming: SamPreparation):
         editorialCalendar: current.editorialCalendar,
         weeklyRoutine: current.weeklyRoutine,
         exportContext: current.exportContext,
+        clientCockpitUrl: current.clientCockpitUrl,
+        clientCalendlyUrl: current.clientCalendlyUrl,
+        clientEmailSubject: current.clientEmailSubject,
+        clientEmailIntro: current.clientEmailIntro,
       },
       {
         sharedDecisions: incoming.sharedDecisions,
@@ -1307,6 +1490,10 @@ function mergeSamPreparation(current: SamPreparation, incoming: SamPreparation):
         editorialCalendar: incoming.editorialCalendar,
         weeklyRoutine: incoming.weeklyRoutine,
         exportContext: incoming.exportContext,
+        clientCockpitUrl: incoming.clientCockpitUrl,
+        clientCalendlyUrl: incoming.clientCalendlyUrl,
+        clientEmailSubject: incoming.clientEmailSubject,
+        clientEmailIntro: incoming.clientEmailIntro,
       },
     ),
     recommendedAgents: mergeAgents(current.recommendedAgents, incoming.recommendedAgents),
@@ -1390,6 +1577,7 @@ function normalizeSamPreparation(value?: Partial<SamPreparation>): SamPreparatio
   return {
     ...emptySamPreparation,
     ...value,
+    clientCalendlyUrl: value?.clientCalendlyUrl?.trim() || defaultSamCalendlyUrl,
     recommendedAgents: ensureAgentTemplates(value?.recommendedAgents),
   }
 }
@@ -1541,7 +1729,7 @@ function formatAgentsForNotion(agents: RecommendedAgent[]): string {
 }
 
 function buildClientAppBlock(client: ClientRecord, diagnostic: ClientDiagnostic): string {
-  const latestSynthesis = diagnostic.syntheses[diagnostic.syntheses.length - 1]?.content || buildClientSynthesis(client, diagnostic)
+  const latestSynthesis = getLatestClientSynthesis(client, diagnostic)
   const nextAction = getEffectiveNextAction(diagnostic, client)
   const sessionDate = new Date().toISOString()
   const initialScore = client.diagnostics[0]?.scoreGlobal ?? diagnostic.scoreGlobal
@@ -1557,6 +1745,7 @@ function buildClientAppBlock(client: ClientRecord, diagnostic: ClientDiagnostic)
     decision: getEffectiveMeetingDecision(diagnostic) || client.workspace.sharedDecisions.trim() || 'À compléter avec Sam.',
     summary: latestSynthesis,
     nextMeeting: '',
+    bookingUrl: client.workspace.clientCalendlyUrl,
     actions: splitActionItems(nextAction).map((label, index) => ({
       id: `action-${index + 1}`,
       label,
@@ -1578,6 +1767,10 @@ function buildClientAppBlock(client: ClientRecord, diagnostic: ClientDiagnostic)
       execution: diagnostic.consultantScores.execution,
     },
   })
+}
+
+function getLatestClientSynthesis(client: ClientRecord, diagnostic: ClientDiagnostic): string {
+  return diagnostic.syntheses[diagnostic.syntheses.length - 1]?.content || buildClientSynthesis(client, diagnostic)
 }
 
 
